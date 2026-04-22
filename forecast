@@ -1,0 +1,239 @@
+import React, { FC, useEffect, useMemo, useState } from 'react';
+import { useQuery } from 'react-query';
+import { useSearchParams } from 'react-router-dom';
+import dayjs from 'dayjs';
+import { t } from 'i18next';
+
+import { mediaBordApi } from '~/api/mediaBordApi';
+import bus from '~/assets/forecast/bus.png';
+import mapMarker from '~/assets/forecast/map-marker.png';
+import avtobysMini from '~/assets/slides/mini/avtobys_mini.png';
+import { ImgBlock } from '~/components/molecules/ImgBlock';
+import { MarqueBusStopHeader } from '~/components/molecules/MarqueBusStopHeader';
+import { MarqueeWithStop } from '~/components/molecules/MarqueeWithStop';
+
+type PropsT = {
+  bordNum: number;
+  delay: number;
+  isTimeClose?: boolean;
+  lang?: string;
+  setAllResponseTime: React.Dispatch<React.SetStateAction<number>>;
+  setApiCallCounter: React.Dispatch<React.SetStateAction<number>>;
+  setApiErrCounter: React.Dispatch<React.SetStateAction<number>>;
+  setBusStopName: React.Dispatch<React.SetStateAction<string>>;
+  side: string;
+};
+
+const FadeDurationMS = 500;
+const StopsPageSize = 4;
+const FrontSide = 'front';
+
+export const NewForecastBlock: FC<PropsT> = ({
+  bordNum,
+  delay,
+  isTimeClose,
+  lang,
+  setAllResponseTime,
+  setApiCallCounter,
+  setApiErrCounter,
+  setBusStopName,
+  side,
+}) => {
+  const [currentTime, setCurrentTime] = useState(dayjs());
+  const [fadeOut, setFadeOut] = useState(false);
+  const [refetchInterval, setRefetchInterval] = useState(delay);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [params] = useSearchParams();
+  const isUpper = !!Number(params.get('upper')) || false;
+  const isRedesign = !!params.get('redesign');
+  const [currentBusStop, setCurrentBusStop] = useState(
+    'Орталық Азия инновациялық университеті'
+  );
+
+  const { data: forecast } = useQuery(
+    ['forecast'],
+    () => {
+      if (side === FrontSide)
+        return mediaBordApi.getForecast(bordNum, lang).then((res) =>
+          res.data.filter((d) => {
+            return d.forecastMin !== null && d.forecastSec !== null;
+          })
+        );
+    },
+    {
+      enabled: !!bordNum,
+      onError: () => {
+        setApiErrCounter((prevState) => prevState + 1);
+      },
+      onSettled: () => {
+        setApiCallCounter((prevState) => prevState + 1);
+        const entries = performance.getEntriesByType('resource');
+        const apiEntry = entries.filter((entry) =>
+          entry.name.includes(
+            'https://api.avtobys.kz/bus-tracking-mobile-api/v5/bus-stop-board/d953gms7ss0/bus-stop/'
+          )
+        );
+
+        if (apiEntry.length) {
+          setAllResponseTime(
+            (prevState) => prevState + apiEntry[apiEntry.length - 1].duration
+          );
+        }
+      },
+      onSuccess: (data) => {
+        if (data) {
+          setBusStopName(data[0].busStopName);
+          setCurrentBusStop(data[0].busStopName);
+          if (!data.length) setApiErrCounter((prevState) => prevState + 1);
+          return data;
+        }
+      },
+      refetchInterval,
+    }
+  );
+
+  const paginatedForecast = useMemo(() => {
+    return forecast?.slice(
+      currentPage * StopsPageSize - StopsPageSize,
+      currentPage * StopsPageSize
+    );
+  }, [forecast, currentPage]);
+
+  const [displayedForecast, setDisplayedForecast] = useState(paginatedForecast);
+
+  useEffect(() => {
+    if (!forecast) return;
+
+    const totalPages = Math.ceil(forecast.length / StopsPageSize) || 1;
+    setRefetchInterval(totalPages * delay);
+
+    if (totalPages > 1) {
+      const pageInterval = setInterval(() => {
+        setCurrentPage((prevPage) =>
+          prevPage + 1 > totalPages ? 1 : prevPage + 1
+        );
+      }, delay);
+
+      return () => clearInterval(pageInterval);
+    }
+  }, [forecast, delay]);
+
+  useEffect(() => {
+    if (paginatedForecast !== displayedForecast) {
+      setFadeOut(true);
+
+      const timer = setTimeout(() => {
+        setDisplayedForecast(paginatedForecast);
+        setFadeOut(false);
+      }, FadeDurationMS);
+
+      return () => clearTimeout(timer);
+    }
+  }, [paginatedForecast, displayedForecast]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setCurrentTime(dayjs());
+    }, 30000);
+
+    return () => clearInterval(interval);
+  }, []);
+  
+
+  return (
+    <>
+      {forecast?.length ? (
+        <div
+          className={`${'bg-[#000000] '} w-full h-[256px] flex flex-col scroll-hidden rounded-xl `}
+        >
+          <div className=" w-full flex flex-row pt-[4px] text-white text-[14px] font-bold justify-around uppercase">
+            <img src={mapMarker} />
+            {currentBusStop.length > 25 ? (
+              <span className={'w-[70%] tracking-[0.1em]'}>
+                <MarqueBusStopHeader busStopName={currentBusStop} />{' '}
+              </span>
+            ) : (
+              <span
+                className={`text-[16px] text-center tracking-[0.1em] ${
+                  isTimeClose ? 'w-[75%]' : 'w-[100%]'
+                }`}
+              >
+                {currentBusStop}
+              </span>
+            )}
+            {isTimeClose && (
+              <span className={'text-[16px]'}>
+                {currentTime.format('HH:mm')}
+              </span>
+            )}
+          </div>
+          <div className="w-full flex flex-row py-[2px] uppercase text-[14px] text-white opacity-[50%] items-start pl-[1px]">
+            <span className="w-[9%] text-center">Nº</span>
+            <span className="w-[78%] text-center">
+              {t('forecast.endOfRoute')}
+            </span>
+            <span className="w-[10%] font-extrabold text-right">
+              {t('forecast.min')}
+            </span>
+          </div>
+          <div
+            className={`transition-opacity duration-${FadeDurationMS} ${
+              fadeOut ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            {displayedForecast?.map((m, i) => (
+              <div
+                className={`w-full flex flex-row justify-between items-center py-[2px] text-white pl-[1px] h-[50px]  ${
+                  !(i % 2) && 'bg-[#212122]'
+                }`}
+                key={i}
+              >
+                <div className="w-[74px] ml-[2px] py-[2px] font-extrabold text-center border-[1px] rounded-md flex flex-row items-center justify-around">
+                  <p
+                    className={`text-center ${
+                      m.number.length > 3 ? 'text-[14px]' : 'text-[18px]'
+                    }`}
+                  >
+                    {m.number}
+                  </p>
+                  <img className="w-[16px] mx-[2px] self-center" src={bus} />
+                </div>
+                <span
+                  className={`w-[58%] h-full flex items-center text-[15px] font-extrabold ${
+                    isUpper && 'uppercase'
+                  }`}
+                >
+                  {m.lastBusStopName.length > 24 ? (
+                    <MarqueeWithStop
+                      lastBusStopName={m.lastBusStopName + '   '}
+                    />
+                  ) : (
+                    <span>{m.lastBusStopName}</span>
+                    // <span>{currentBusStop}</span>
+                  )}
+                </span>
+                <span
+                  className={`w-[14%] font-extrabold ${
+                    m.forecastMin ? 'text-[18px]' : 'text-[15px]'
+                  } text-right mr-[14px] ${
+                    m.forecastMin < 2
+                      ? 'text-[#07FE24]'
+                      : m.forecastMin < 5
+                        ? 'text-[#ECF32A]'
+                        : ''
+                  }`}
+                >
+                  {m.forecastMin ? m.forecastMin : t('forecast.coming')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div>
+          <ImgBlock imgArr={[avtobysMini]} />
+        </div>
+      )}
+    </>
+  );
+};
